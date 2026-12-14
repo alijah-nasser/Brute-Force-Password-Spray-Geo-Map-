@@ -1,0 +1,162 @@
+# Suspicious Authentication Activity – Brute-Force Detection with GeoIP Enrichment
+
+## Description
+Identifies potentially suspicious authentication activity over the previous 30 days by detecting accounts with more than 10 failed login attempts followed by a successful login from the same device and remote IP address.
+
+The query enriches authentication events with geographic information and assigns a heuristic confidence score to help SOC analysts prioritize investigations. 
+
+Query below with comments.
+
+```kql
+// ============================================================
+// Detection: Suspicious Authentication Activity
+// Data Source: Microsoft Defender XDR - DeviceLogonEvents
+// Time Range: 30 Days
+// Purpose: Identify potential brute-force attacks followed by
+//          successful authentication.
+// ============================================================
+
+// Retrieve authentication events from the last 30 days.
+// Include only successful and failed login attempts.
+DeviceLogonEvents
+| where TimeGenerated >= ago(30d)
+| where ActionType in ("LogonFailed", "LogonSuccess")
+
+// Exclude events without a remote IP address to support
+// source IP correlation and geographic enrichment.
+| where isnotempty(RemoteIP)
+
+// Aggregate authentication activity by account, device,
+// and remote IP address.
+| summarize
+    // Total number of failed authentication attempts.
+    FailedAttempts = countif(ActionType == "LogonFailed"),
+
+    // Total number of successful authentication attempts.
+    SuccessfulAttempts = countif(ActionType == "LogonSuccess"),
+
+    // Timestamp of the first failed authentication attempt.
+    FirstFailure = minif(TimeGenerated, ActionType == "LogonFailed"),
+
+    // Timestamp of the most recent failed authentication attempt.
+    LastFailure = maxif(TimeGenerated, ActionType == "LogonFailed"),
+
+    // Timestamp of the first successful authentication attempt.
+    FirstSuccess = minif(TimeGenerated, ActionType == "LogonSuccess"),
+
+    // Timestamp of the most recent successful authentication attempt.
+    LastSuccess = maxif(TimeGenerated, ActionType == "LogonSuccess")
+
+    by AccountName, DeviceName, RemoteIP
+
+// Identify accounts with more than 10 failed login attempts.
+| where FailedAttempts > 10
+
+// Require at least one successful authentication attempt.
+| where SuccessfulAttempts > 0
+
+// Ensure the most recent successful login occurred after
+// the most recent failed login.
+| where LastSuccess > LastFailure
+
+// Enrich the remote IP address with geographic information.
+| extend GeoIP = geo_info_from_ip_address(RemoteIP)
+
+// Extract geographic attributes from the GeoIP results.
+| extend
+    Country = tostring(GeoIP.country),
+    State = tostring(GeoIP.state),
+    City = tostring(GeoIP.city),
+    Latitude = todouble(GeoIP.latitude),
+    Longitude = todouble(GeoIP.longitude)
+
+// Calculate the time elapsed between the last failed
+// authentication attempt and the last successful login.
+| extend TimeBetweenFailureAndSuccess = LastSuccess - LastFailure
+
+// Assign a heuristic confidence score based on observed
+// authentication activity and geographic enrichment.
+//
+// Base score:
+// 30 points - More than 10 failed attempts.
+// 25 points - Successful authentication after the last failure.
+// Additional points:
+// 15 points - More than 20 failed attempts.
+// 20 points - More than 50 failed attempts.
+// 10 points - Geographic country information is available.
+| extend ConfidenceScore =
+    30
+    + 25
+    + iff(FailedAttempts > 20, 15, 0)
+    + iff(FailedAttempts > 50, 20, 0)
+    + iff(isnotempty(Country), 10, 0)
+
+// Cap the confidence score at 100.
+| extend ConfidenceScore = min_of(ConfidenceScore, 100)
+
+// Assign a confidence classification based on the calculated score.
+| extend ConfidenceLevel = case(
+    ConfidenceScore >= 80, "High",
+    ConfidenceScore >= 50, "Medium",
+    "Low"
+)
+
+// Select relevant fields for investigation and reporting.
+| project
+    AccountName,
+    DeviceName,
+    RemoteIP,
+    Country,
+    State,
+    City,
+    Latitude,
+    Longitude,
+    FailedAttempts,
+    SuccessfulAttempts,
+    ConfidenceScore,
+    ConfidenceLevel,
+    FirstFailure,
+    LastFailure,
+    FirstSuccess,
+    LastSuccess,
+    TimeBetweenFailureAndSuccess
+
+// Prioritize results by confidence score and failed login volume.
+| order by ConfidenceScore desc, FailedAttempts desc
+```
+
+## Detection Logic
+
+| Attribute | Description |
+|---|---|
+| Detection window | 30 days |
+| Failed login threshold | Greater than 10 |
+| Successful login required | Yes |
+| Geographic enrichment | IP-based GeoIP |
+| Confidence scoring | 0–100 |
+| Risk classifications | Low, Medium, High |
+
+## MITRE ATT&CK Mapping
+
+- **T1110 – Brute Force**
+- **T1110.001 – Password Guessing**
+- **T1110.003 – Password Spraying**
+- **T1078 – Valid Accounts**
+
+## Analyst Recommendations
+
+- Validate whether the source IP is expected for the account.
+- Review geographic location for unusual authentication patterns.
+- Investigate accounts with unusually high failed login volumes.
+- Correlate successful authentication with MFA activity and other endpoint telemetry.
+- Review whether the account accessed sensitive resources after authentication.
+
+## Limitations
+
+- GeoIP information is approximate and may be unavailable for private or unrecognized IP addresses.
+- The confidence score is heuristic and does not represent a probability of compromise.
+- Authentication events are correlated by account, device, and remote IP.
+- The query does not establish whether the failed attempts were malicious or user-generated.
+- The successful authentication is not necessarily directly attributable to the preceding failed attempts.
+
+**Disclaimer:** This detection identifies suspicious authentication patterns for further investigation. It does not independently confirm account compromise.

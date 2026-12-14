@@ -1,0 +1,55 @@
+
+DeviceLogonEvents
+| where TimeGenerated >= ago(24h)
+| where ActionType in ("LogonFailed", "LogonSuccess")
+| where isnotempty(RemoteIP)
+| summarize
+    FailedAttempts = countif(ActionType == "LogonFailed"),
+    SuccessfulAttempts = countif(ActionType == "LogonSuccess"),
+    FirstFailure = minif(TimeGenerated, ActionType == "LogonFailed"),
+    LastFailure = maxif(TimeGenerated, ActionType == "LogonFailed"),
+    FirstSuccess = minif(TimeGenerated, ActionType == "LogonSuccess"),
+    LastSuccess = maxif(TimeGenerated, ActionType == "LogonSuccess")
+    by AccountName, DeviceName, RemoteIP
+| where FailedAttempts > 10
+| where SuccessfulAttempts > 0
+| where LastSuccess > LastFailure
+| extend GeoIP = geo_info_from_ip_address(RemoteIP)
+| extend
+    Country = tostring(GeoIP.country),
+    State = tostring(GeoIP.state),
+    City = tostring(GeoIP.city),
+    Latitude = todouble(GeoIP.latitude),
+    Longitude = todouble(GeoIP.longitude)
+| extend TimeBetweenFailureAndSuccess = LastSuccess - LastFailure
+| extend ConfidenceScore =
+    30
+    + 25
+    + iff(FailedAttempts > 20, 15, 0)
+    + iff(FailedAttempts > 50, 20, 0)
+    + iff(isnotempty(Country), 10, 0)
+| extend ConfidenceScore = min_of(ConfidenceScore, 100)
+| extend ConfidenceLevel = case(
+    ConfidenceScore >= 80, "High",
+    ConfidenceScore >= 50, "Medium",
+    "Low"
+)
+| project
+    AccountName,
+    DeviceName,
+    RemoteIP,
+    Country,
+    State,
+    City,
+    Latitude,
+    Longitude,
+    FailedAttempts,
+    SuccessfulAttempts,
+    ConfidenceScore,
+    ConfidenceLevel,
+    FirstFailure,
+    LastFailure,
+    FirstSuccess,
+    LastSuccess,
+    TimeBetweenFailureAndSuccess
+| order by ConfidenceScore desc, FailedAttempts desc

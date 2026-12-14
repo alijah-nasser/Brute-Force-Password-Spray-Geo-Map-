@@ -1,6 +1,6 @@
 
 DeviceLogonEvents
-| where TimeGenerated >= ago(24h)
+| where TimeGenerated >= ago(30d)
 | where ActionType in ("LogonFailed", "LogonSuccess")
 | where isnotempty(RemoteIP)
 | summarize

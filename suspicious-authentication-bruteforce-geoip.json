@@ -1,0 +1,39 @@
+{
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json",
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "name": "Map guidance",
+      "content": {
+        "json": "## Public remote IP geolocation\nMaps public remote IP addresses observed in `DeviceLogonEvents` over the last 30 days. Bubble size represents event count. Select a point to inspect its IP, country/region, city, and logon outcome totals."
+      }
+    },
+    {
+      "type": 3,
+      "name": "Remote IP geolocation map",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "Logon activity by public remote IP",
+        "queryType": 0,
+        "query": "DeviceLogonEvents\n| where Timestamp >= ago(30d)\n| where RemoteIPType == \"Public\"\n| where isnotempty(RemoteIP) and RemoteIP !in (\"-\", \"'-\")\n| extend Geo = geo_info_from_ip_address(RemoteIP)\n| extend\n    Latitude = todouble(Geo.latitude),\n    Longitude = todouble(Geo.longitude),\n    Country = tostring(Geo.country),\n    State = tostring(Geo.state),\n    City = tostring(Geo.city)\n| where isnotnull(Latitude) and isnotnull(Longitude)\n| summarize\n    EventCount = count(),\n    FailedLogons = countif(ActionType == \"LogonFailed\"),\n    SuccessfulLogons = countif(ActionType == \"LogonSuccess\"),\n    LogonAttempts = countif(ActionType == \"LogonAttempted\"),\n    Devices = make_set(DeviceName, 10),\n    Actions = make_set(ActionType, 5)\n    by RemoteIP, Country, State, City, Latitude, Longitude\n| project Latitude, Longitude, EventCount, RemoteIP, Country, State, City,\n          FailedLogons, SuccessfulLogons, LogonAttempts, Devices, Actions\n| order by EventCount desc",
+        "visualization": "map",
+        "size": 1,
+        "mapSettings": {
+          "locInfo": "LatLong",
+          "latitude": "Latitude",
+          "longitude": "Longitude",
+          "sizeSettings": "EventCount",
+          "sizeAggregation": "Sum",
+          "minSize": 5,
+          "maxSize": 60,
+          "labelSettings": "RemoteIP",
+          "legendMetric": "EventCount",
+          "legendAggregation": "Sum",
+          "numberOfMetrics": 5,
+          "opacity": 0.7
+        }
+      }
+    }
+  ]
+}

@@ -3,6 +3,11 @@ This Microsoft Defender XDR Advanced Hunting query identifies potentially suspic
 
 *Note: Time Generated can be adjusted to visualize a larger or shorter timespan. 
 
+(Below is an example visualization based on data provided and applied to Sentinel Workbook JSON data.)
+
+<img width="1643" height="845" alt="Screenshot 2026-12-13 at 11 37 33 PM" src="https://github.com/user-attachments/assets/337c13ae-4be6-4e67-8dc5-1cda0fefcb5e" />
+
+
 Use Case:
 The security objective is to identify brute force or password spraying activity where an attacker may have eventually obtained valid credentials and successfully authenticated.
 
